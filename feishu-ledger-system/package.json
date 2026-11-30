@@ -1,0 +1,19 @@
+{
+  "name": "feishu-ledger-system",
+  "private": true,
+  "version": "1.0.0",
+  "description": "飞书内部台账管理系统（本地开发版，可迁移妙搭 full_stack）",
+  "workspaces": [
+    "server",
+    "web"
+  ],
+  "scripts": {
+    "dev": "concurrently -n api,web -c blue,green \"npm run dev -w server\" \"npm run dev -w web\"",
+    "build": "npm run build -w server && npm run build -w web",
+    "typecheck": "npm run typecheck -w server && npm run typecheck -w web",
+    "db:reset": "bash scripts/reset-db.sh"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}
