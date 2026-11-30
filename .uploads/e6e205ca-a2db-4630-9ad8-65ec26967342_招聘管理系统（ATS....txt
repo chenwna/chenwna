@@ -1,0 +1,420 @@
+招聘管理系统（ATS）落地方案
+一、方案总览与边界
+1.1 系统目标
+一个应用内闭环「投递 → 初筛 → 面试 → Offer 审批 → 发放 → 候选人确认 → 录用」的招聘管理系统，同时具备多公司/多职位配置、数据分析、可配置 RBAC、全链路审计与候选人隐私治理。
+1.2 业务闭环
+管理员建公司/分类/职位/技能 → 为职位生成专属链接与二维码（含职位、公司、渠道、活动参数，默认 90 天有效）→ 候选人在手机端免注册填写并上传简历 → 后台初筛并发通知 → 安排面试（线上/线下）并推进轮次 → 创建 Offer 提交审批 → 审批人通过/驳回/退回 → 发送录用通知 → 候选人通过专属链接接受/放弃 → 录用归档；候选人可随时查看进度并提交删除/匿名化申请。
+1.3 功能边界
+本次实现：投递链接与二维码、H5 投递与简历、重复投递识别、候选人门户（进度/时间线/面试/Offer/通知/隐私申请）、后台投递管理（筛选/脱敏/批量初筛/导出）、面试管理、Offer 全流程与审批中心、通知模板与发送记录、数据分析看板与匹配度评分、公司/职位/分类/技能、用户/角色/权限、审计日志、隐私删除与匿名化、系统设置。
+明确的平台限制与处理（交付时按此说明）：
+•
+无短信通道：候选人身份识别改为「专属投递凭证链接 + 手机号与邮箱双要素核验」，不伪造验证码。
+•
+邮件发送依赖 SMTP 环境变量：未配置时通知落库为「渠道未配置」，门户/通知中心可见并可重发、复制正文，不伪装成功。
+•
+无病毒扫描引擎：只做扩展名、MIME、20MB 大小三重校验并记录校验状态。
+•
+登录/退出/登录失败由平台托管：审计只记录应用可观测的登录成功与后台访问事件。
+•
+新增用户 = 通过平台人员选择器选定已存在的平台账号 + 分配应用角色，不创建平台账号。
+•
+导出文件不进入文件存储：记录导出人、时间、字段范围、条数、文件名与摘要哈希，CSV 由浏览器下载。
+二、页面与导航
+2.1 交互模型
+双端双壳：候选人端为移动优先的轻量长卷 + 分步表单（无全局导航），管理端为多目的地工作台（≥3 个反复切换的一级页面）→ 桌面 Sidebar，菜单按权限动态裁剪。不做跨端混排。
+•
+CandidateLayout：顶部品牌条（应用名 + 「查询我的投递」），移动端单列、桌面居中 720px；米白背景、留白充足、主 CTA 固定在表单底部。
+•
+AdminLayout：深墨蓝 Sidebar + 冷灰内容区 + 顶部面包屑/当前用户；审批人登录后 Sidebar 只显示「审批中心」。
+2.2 候选人端（移动优先）
+1.
+/ 招聘首页：品牌 Hero（生成的招聘主题抽象插画）+ 在招职位卡片列表（搜索、按公司筛选、薪资与地点摘要）+ 「投递流程说明」+ 「查询我的投递」入口。
+2.
+/apply/:token 投递表单：顶部职位/公司摘要条；四步分步表单（基本信息 → 工作经历 → 技能与求职意向 → 简历与确认），步骤条可回退，必填校验就地提示，地区三级联动，工作经历可增删，技能多选，意向职位预填链接职位；简历即时校验+上传进度+替换；提交前确认页汇总。链接失效/职位关闭/过期 → 失效态页 + 返回首页。重复投递 → 弹层提示「该职位已有投递记录」，提供「查看原记录」与「创建补充投递」。
+3.
+/apply/success：投递编号 + 专属进度链接（复制/二维码）+ 后续通知说明。
+4.
+/portal：手机号 + 邮箱核验后展示本人投递列表（按投递时间倒序，含状态与最近更新）。
+5.
+/portal/:token：我的投递详情 —— 当前状态卡、状态时间线、资料摘要（脱敏）、简历上传状态、面试安排卡（方式/时间/地点或会议链接）、Offer 状态卡（薪资、入职日期、有效期，已发送时可接受/放弃）、通知记录、隐私申请入口与处理进度。
+6.
+/offers/respond/:token：Offer 独立确认页（摘要 + 接受/放弃 + 已过期/已响应终态），无需登录。
+2.3 管理后台（Sidebar）
+1.
+/admin 工作台：指标卡（总投递/今日新增/待初筛/待审批 Offer/近 7 天面试）+ 近 14 天投递趋势 + 我的待办（待初筛、待安排面试、Offer 待确认、隐私待处理，按权限显示）+ 快捷入口。
+2.
+/admin/applications 投递管理：状态 Tab + 筛选（职位、公司、来源渠道、学历、时间范围、关键词）+ 列表（脱敏姓名/手机号/邮箱、匹配分、状态徽标、简历标记、来源）+ 多选批量初筛通过/未通过（二次确认、逐条校验）+ 导出 CSV（写导出记录）+ 分页；行点击进详情。
+3.
+/admin/applications/:id 投递详情：左栏资料卡（基本信息、教育、求职意向、工作经历、技能、自我描述）+ 简历预览/下载/替换；右栏操作面板（当前状态、允许的下一步操作、初筛、面试安排、结果推进、发起 Offer）+ 匹配度总分与分项得分 + 状态时间线与操作记录 + 面试列表 + 关联 Offer + 通知记录 + 隐私申请状态；敏感字段默认脱敏，「查看明文」需 candidate.sensitive.view 权限并写审计。
+4.
+/admin/interviews 面试管理：按时间范围/面试官/方式/结果筛选，列表 + 日历视图切换；新建、改期、取消，取消/改期自动触发通知。
+5.
+/admin/offers Offer 管理：状态 Tab（草稿/待审批/已通过/已发送/已确认/已过期/已归档）+ 列表；新建入口选择投递与候选人。
+6.
+/admin/offers/:id Offer 详情：字段表单（草稿可编辑、其余只读）+ 提交审批 + 审批记录时间线 + 发送录用通知 + 候选人确认状态 + 有效期与倒计时 + 取消/归档。
+7.
+/admin/approvals 审批中心（审批人主页面）：待我审批 / 已处理两个 Tab；卡片列出候选人摘要、职位、公司、薪资、入职日期、提交人与时长；详情抽屉展示薪资明细、附加条件、审批历史；操作：通过 / 驳回 / 退回修改（意见必填/驳回必填）。
+8.
+/admin/analytics 数据分析：时间范围与公司/职位筛选 + 核心指标卡（总量、今日/周/月新增、简历率、初筛通过率、面试转化率、Offer 发放、录用率、放弃率）+ 图表（投递趋势、职位 Top、公司分布、渠道来源、学历、专业、薪资区间、居住地 Top、技能热度、各阶段平均处理时长）；匹配权重配置入口（Dialog）。
+9.
+/admin/links 投递链接：按职位生成链接（渠道/活动参数）、二维码预览与下载、有效期展示、延长/关闭、累计投递量。
+10.
+/admin/companies 公司管理：列表 + 新增/编辑/启用/禁用/删除（有职位时禁止删除）。
+11.
+/admin/jobs 职位与分类：职位列表与 CRUD（分类、公司、地点、描述、要求、薪资范围、招聘人数、状态）+ 职位分类多级树管理 Tab（新增子级、排序、启停、删除校验）。
+12.
+/admin/skills 技能标签：列表 + 新增/编辑/禁用/删除（被引用时改为禁用）。
+13.
+/admin/users 用户管理：列表（姓名、账号、手机、邮箱、公司、角色、状态、最后登录）+ 新增（人员选择器 + 资料 + 角色与公司范围）+ 编辑/禁用/启用/软删除。
+14.
+/admin/roles 角色与权限：角色列表（系统管理员、招聘管理员、审批人、审计查看员、候选人）+ 新建/编辑 + 权限勾选矩阵（按模块分组）+ 成员管理与公司数据范围设置。
+15.
+/admin/notifications 通知管理：模板 Tab（13 场景，标题/正文编辑、变量插入、启用开关）+ 发送记录 Tab（筛选、失败原因、重新发送、正文预览）。
+16.
+/admin/audit 审计日志：时间/操作人/模块/操作类型/结果筛选 + 列表 + 详情抽屉（前后摘要、IP、UA、失败原因）；Tab「导出记录」；只读、无删除入口。
+17.
+/admin/privacy 隐私申请：待处理/已处理；审核（通过/驳回）+ 执行删除或匿名化（二次确认 + 输入理由 + 结果摘要），处理结果回写门户。
+18.
+/admin/settings 系统设置：Offer 默认有效期、匹配权重、脱敏策略、通知渠道说明与 SMTP 状态。
+2.4 视觉基线（第一步落进 AGENTS.md 与 tailwind-theme.css）
+后台：深墨蓝侧边栏（hsl(215 45% 16%)）、冷灰白内容底、深靛蓝主色（hsl(214 62% 32%)）、琥珀强调（hsl(32 82% 48%)）、青绿成功/玫红失败；12px 圆角、极轻阴影、表格紧凑密度、数字 tabular-nums。候选人端：米白纸感底 + 墨蓝标题 + 单一琥珀高亮，标题 600-700、正文 15-16px、行高宽松，表单控件高度 ≥44px。候选人首页生成 1 张招聘主题抽象插画（无文字）。
+三、数据与能力
+3.1 架构决策
+数据需多角色跨设备共享（候选人提交、管理员处理、审批人审批），采用 PostgreSQL + NestJS 服务端接口，前端不做 mock；候选人端走公开 /api/public/* + 凭证 token，管理端走 /api/admin/* + 登录态与权限守卫。时间统一 Asia/Shanghai，接口返回 ISO 8601。
+3.2 实体关系
+公司 1-N 职位；职位分类自关联（parent_id 多级）1-N 职位；职位 N-N 技能（job_skills）；投递链接 N-1 职位/公司 1-N 投递；候选人 1-N 投递；投递 1-1 主简历、1-N 状态日志、1-N 面试、1-N Offer、1-N 通知；Offer 1-N 审批日志；用户 N-N 角色 N-N 权限；角色可按公司限定数据范围；投递 1-N 隐私申请；用户 1-N 审计日志/导出记录。
+3.3 数据表（24 张，关键字段与索引）
+组织与招聘配置
+表
+关键字段
+索引/约束
+companies
+id uuid PK、name varchar(120) 必填、credit_code varchar(32)、address、contact_name、contact_phone、status(active/disabled)、审计字段
+name 唯一；status
+job_categories
+id、name、parent_id 可空、level int、sort int、status
+parent_id；status
+jobs
+id、title 必填、category_id、company_id、location、description text、requirements text、salary_min/max numeric(12,2)、headcount int、status(draft/open/paused/closed)、created_by user_profile
+(company_id,status)、(category_id)、(status,created_at)
+skills
+id、name 唯一、category、status
+name 唯一
+job_skills
+job_id、skill_id 复合主键
+skill_id
+apply_links
+id、token varchar(40) 唯一、job_id、company_id、channel、campaign、expires_at、status(active/closed/expired)、submit_count、created_by
+token 唯一；(job_id,status)
+候选人域
+表
+关键字段
+索引/约束
+candidates
+id、name、gender、age int、ethnicity、political_status、province/city/district、address_detail、education_level、education_type、school、major、expected_salary_min/max、salary_unit、email、phone、work_experiences jsonb、skill_ids jsonb、self_description varchar(1000)、is_anonymized bool、anonymized_at
+phone、email、(phone,email)
+applications
+id、candidate_id、job_id、company_id、link_id、source_channel、campaign、status varchar(32)、submitted_at、status_changed_at、match_score int、form_snapshot jsonb、is_supplement bool、parent_application_id、access_token varchar(40) 唯一
+(status,submitted_at)、(job_id,status)、(candidate_id)、(company_id)、access_token 唯一
+resumes
+id、application_id 唯一、candidate_id、file_name、file_size int、mime_type、bucket_id、file_path、checksum、scan_status、uploaded_by、uploaded_at、deleted_at
+application_id 唯一
+application_status_logs
+id、application_id、from_status、to_status、operator_id、operator_name、note、created_at
+(application_id,created_at)
+interviews
+id、application_id、round int、round_type(first/second/third/probation/other)、mode(online/offline)、scheduled_at、duration_min、location、meeting_platform、meeting_link、interviewer_ids jsonb、interviewer_names jsonb、note、result(pending/passed/failed/tbd/next)、result_note、status(scheduled/done/cancelled)
+(application_id)、(scheduled_at)、(status)
+Offer 与审批
+表
+关键字段
+索引/约束
+offers
+id、offer_no 唯一、application_id、candidate_id、company_id、job_id、salary numeric(12,2)、salary_period、currency、start_date date、valid_days int、expires_at、approval_status、offer_status、conditions text、remark varchar(2000)、created_by、approver_id、approved_at、sent_at、responded_at、confirm_token 唯一
+(application_id)、(approval_status,offer_status)、(expires_at,offer_status)
+offer_logs
+id、offer_id、action(submit/approve/reject/return/send/accept/decline/expire/cancel/archive)、operator_id、operator_name、operator_role、comment、created_at
+(offer_id,created_at)
+通知
+表
+关键字段
+索引/约束
+notification_templates
+id、code 唯一、name、scene、subject、body text、channels jsonb、enabled bool、updated_by
+code 唯一
+notifications
+id、template_code、application_id、offer_id、candidate_id、recipient_name、recipient_email、channel(email/inapp)、subject、body、sender_id、status(pending/sent/failed/channel_unconfigured)、failure_reason、sent_at、retry_count
+(application_id,created_at)、(status)
+权限
+表
+关键字段
+索引/约束
+app_users
+id、miaoda_user_id 唯一、name、account、phone、email、company_id、avatar、status(active/disabled/deleted)、last_login_at
+miaoda_user_id 唯一
+roles
+id、code 唯一、name、description、is_system bool、status
+code 唯一
+permissions
+id、code 唯一、name、module、sort
+code 唯一
+role_permissions
+role_id、permission_id 复合主键
+—
+user_roles
+id、user_id、role_id、scope_company_id 可空（空=全部公司）
+(user_id)、(role_id)
+治理
+表
+关键字段
+索引/约束
+audit_logs
+id、created_at、operator_id、operator_name、operator_roles、action、module、object_type、object_id、before_summary jsonb、after_summary jsonb、ip、user_agent、result(success/failure)、failure_reason、remark
+(created_at desc)、(operator_id)、(module,action)、(object_type,object_id)
+privacy_requests
+id、application_id、candidate_id、type(delete/anonymize)、reason、status(pending/approved/rejected/completed)、reviewed_by、reviewed_at、result_note
+(status,created_at)
+data_exports
+id、operator_id、operator_name、field_scope jsonb、filters jsonb、row_count、file_name、file_hash、created_at
+(created_at)
+settings
+key PK、value jsonb、updated_by、updated_at
+—
+3.4 共享契约与常量
+shared/api.interface.ts 单点定义：18 个投递状态、Offer 审批状态（5）、Offer 流程状态（9）、面试结果、通知状态、权限点编码（23 个）、13 个模板码，配套 as const 数组 + 联合类型 + 中文标签 + 类型守卫，前后端同源引用；DTO 用 @IsIn(...) 引用同数组。
+3.5 状态机
+•
+投递：draft → submitted → screening →（screening_passed | screening_failed→not_hired）；screening_passed → interview_mode_pending → interview_scheduling →（first_interview_passed → 下一轮 interview_scheduling | first_interview_failed→not_hired | further_evaluation | pending_hire）；任意非终态 → candidate_withdrawn / closed；pending_hire → offer_sent → offer_confirmed → hired。服务端维护 ALLOWED_TRANSITIONS 白名单，非法跳转 400。
+•
+Offer 审批：draft → pending_approval →（approved | rejected | 退回→draft）；任意可取消 → cancelled。
+•
+Offer 流程：draft → pending_approval → approved → sent →（candidate_confirmed | candidate_declined | expired）→ archived；cancelled 旁路。
+•
+面试：pending → scheduled → done（result：passed/failed/tbd/next）| cancelled；改期生成新通知并留痕。
+•
+过期：平台自动化 cron（每 30 分钟）批量标记过期 + 写审计 + 生成提醒通知；读取时惰性判定兜底。
+3.6 权限矩阵（应用级 RBAC）
+权限
+候选人
+招聘管理员
+审批人
+审计查看员
+系统管理员
+本人门户/投递
+✓
+—
+—
+—
+—
+工作台/看板
+—
+✓
+—
+—
+✓
+查看投递（脱敏）
+—
+✓
+仅本 Offer 关联摘要
+—
+✓
+敏感字段明文
+—
+需单独授权
+—
+—
+✓
+编辑投递/状态变更/批量初筛
+—
+✓
+—
+—
+✓
+导出候选人
+—
+✓
+—
+—
+✓
+面试管理
+—
+✓
+—
+—
+✓
+Offer 创建/编辑/发送
+—
+✓
+—
+—
+✓
+Offer 审批
+—
+—
+✓
+—
+✓（可选）
+职位/分类/公司/技能/链接
+—
+✓
+—
+—
+✓
+用户/角色/权限
+—
+—
+—
+—
+✓
+通知模板
+—
+✓
+—
+—
+✓
+审计日志
+—
+—
+—
+✓（只读）
+✓（只读）
+隐私审核/删除匿名化
+—
+需授权
+—
+—
+✓
+系统设置
+—
+—
+—
+—
+✓
+招聘管理员的数据可见范围按 user_roles.scope_company_id 过滤；候选人只能经 access_token 读取自己的投递；接口层统一 @RequirePermission() 守卫 + 候选人 token 校验，禁止只靠隐藏菜单。
+3.7 通知模板（13 个场景）
+统一正文骨架：候选人姓名 + 职位 + 公司 + 关键状态 + 操作链接 + 发送时间 + 咨询渠道。模板支持 {{candidateName}} {{jobTitle}} {{companyName}} {{statusText}} {{actionUrl}} {{sentAt}} {{interviewTime}} {{interviewMode}} {{interviewLocation}} {{offerSalary}} {{offerStartDate}} {{offerExpireAt}}。
+code
+场景/标题
+特有变量
+apply_success
+投递成功｜「已收到你投递的 {{jobTitle}}」
+applicationNo、portalUrl
+screening_passed
+初筛通过｜「{{companyName}} 初筛通过通知」
+nextStep
+screening_failed
+初筛未通过｜「关于 {{jobTitle}} 投递的说明」
+—
+interview_scheduled
+面试安排｜「{{companyName}} 面试邀约」
+interviewTime/Mode/Location/Link、interviewer
+interview_changed
+面试变更｜「面试安排已更新」
+原时间、新时间
+offer_created
+Offer 创建（可选，内部）
+offerNo
+offer_approved
+审批通过（内部）
+offerNo、approver
+offer_sent
+Offer 发放｜「{{companyName}} 录用通知」
+offerSalary、startDate、expireAt、respondUrl
+offer_confirm_reminder
+确认提醒｜「Offer 待你确认」
+expireAt、respondUrl
+offer_expired
+过期提醒
+expireAt
+hired
+最终录用｜「欢迎加入 {{companyName}}」
+startDate
+not_hired
+未录用通知
+—
+candidate_declined
+候选人放弃（内部）
+reason
+3.8 数据分析口径
+简历上传率=有主简历投递/总投递；初筛通过率=初筛通过/(初筛通过+初筛未通过)；面试转化率=有面试记录投递/初筛通过；Offer 发放数=已发送 Offer；Offer 录用率=已确认/已发送有效 Offer；放弃率=候选人放弃/(已发送 Offer+流程中放弃)；阶段平均时长=状态日志相邻时间差按阶段均值；技能热度=投递技能出现次数 Top10。图表：折线趋势、职位/公司横向柱、渠道环形、学历柱、专业 Top10 柱、薪资分桶柱、居住地 Top10 柱、技能热度横向条、阶段时长柱、转化漏斗。看板单接口 overview 内部并行聚合，全部带时间窗与索引。
+3.9 审计设计
+写入：AuditService.record() 在服务层关键动作后调用（成功与失败都记），字段按需求全集落库，前后摘要只存变更字段且敏感值脱敏；IP 取 x-forwarded-for 首段，UA 取请求头。覆盖登录成功/后台访问、用户/角色/权限、公司/职位/分类/技能、投递查看/编辑/导出/状态变更、简历上传/下载/删除、Offer 全动作、通知发送、隐私申请与执行、批量操作。无删除接口；查询仅 audit.view；默认保留 2 年（页面明示）。
+3.10 安全与隐私
+•
+接口全部登录态 + 权限点校验，候选人接口凭 token 且只返回自身数据；公开查询接口手机号+邮箱双要素 + 同一 IP 频率限制。
+•
+敏感字段（手机号、邮箱、详细地址）列表与详情默认脱敏，明文查看单独权限 + 审计。
+•
+文件：扩展名白名单、MIME、≤20MB 前端与服务端双校验，记录校验状态；下载/预览走带签名的临时链接。
+•
+密码不落库（平台登录）；全站 HTTPS 由平台提供。
+•
+删除/匿名化：候选人提交申请 → 管理员审核 → 事务内执行：姓名替换为「候选人+编号」、手机/邮箱/地址/工作经历/自我描述清空、技能清空、简历标记删除并清除文件路径、投递状态置 closed、关联通知正文脱敏；保留投递统计与审计；写审计并通知候选人；不可逆，二次确认。
+3.11 平台能力与依赖
+PostgreSQL（需先开通 database）与 Drizzle；平台登录 + req.userContext；business-ui 人员选择/展示；dataloom 文件上传与签名下载；ECharts（charts-skill）；antd-table（table-skill）；React Hook Form + Zod（forms-skill）；新增依赖 qrcode.react 生成二维码；平台自动化任务（cron）处理 Offer 过期与面试提醒；邮件走可配置 SMTP（服务端），未配置时降级为站内通知 + 渠道未配置状态。
+四、API 设计（分组，均返回 shared 契约类型）
+公开/候选人：GET /api/public/jobs（在招职位、公司筛选）；GET /api/public/apply-links/:token（解析链接有效性、职位/公司）；POST /api/public/applications（提交投递，含简历元信息、去重判定、返回 applicationNo + accessToken）；POST /api/public/portal/lookup（手机号+邮箱 → 投递列表与 token）；GET /api/public/portal/:token（详情：状态、时间线、面试、Offer、通知）；POST /api/public/offers/:confirmToken/respond（accept/decline）；POST /api/public/privacy-requests；GET /api/public/privacy-requests/:token。
+管理端：GET/PATCH /api/admin/applications、GET /api/admin/applications/:id、POST /api/admin/applications/batch-screen、POST /api/admin/applications/:id/status、POST /api/admin/applications/export、GET /api/admin/applications/:id/resume/download；GET/POST/PATCH/DELETE /api/admin/interviews；GET/POST/PATCH /api/admin/offers、POST /api/admin/offers/:id/{submit,cancel,archive,send,confirm-onboard}；GET /api/admin/approvals、POST /api/admin/offers/:id/{approve,reject,return}；GET/POST/PATCH/DELETE /api/admin/companies、/job-categories、/jobs、/skills、/links（含延长/关闭）；GET/POST/PATCH/DELETE /api/admin/users、/roles、/role-permissions、/user-roles、GET /api/admin/permissions；GET /api/admin/audit-logs、/exports；GET/PUT /api/admin/notification-templates、GET /api/admin/notifications、POST /api/admin/notifications/:id/resend；GET /api/admin/privacy-requests、POST /api/admin/privacy-requests/:id/review；GET /api/admin/analytics/overview；GET/PUT /api/admin/settings；GET /api/admin/me（身份、角色、权限、数据范围）。
+约定：列表统一分页 page/pageSize（默认 20，上限 100）+ 筛选参数，返回 items/total/page/pageSize；写操作带 @NeedLogin()；服务端异常用 Nest HttpException 子类；导出 CSV 流式输出。
+五、实现顺序（每步可独立验证并提交）
+1.
+骨架与设计基线：读 design-guide 定稿设计 token 写入 AGENTS.md 与 tailwind-theme.css；改写 Layout，建 CandidateLayout / AdminLayout、路由表与全部页面空态；生成招聘 Hero 插画。完成即能在预览里点到全部入口，看到真实空态文案。
+2.
+数据与基础设施：开通 database → 建 24 张表与索引 → 生成 schema.ts → 灌示例数据（3 公司、6 分类、8 职位、12 技能、60 条投递、若干面试/Offer/通知/审计）；shared 契约与状态常量；应用级用户镜像、RBAC 守卫、审计与通知基础服务、系统设置。完成后管理员登录可见示例数据。
+3.
+招聘配置：公司、职位分类树、职位、技能标签的增删改查与启停校验。完成即可创建职位并获得投递基础。
+4.
+投递链接与二维码：生成（渠道/活动参数）、二维码下载、有效期与延长/关闭、投递量统计。完成即拿到可扫码的真实链接。
+5.
+候选人投递：四步表单、地区联动、工作经历、技能多选、简历上传校验、去重提示与补充投递、失效态、成功凭证。完成即能完成一次真实投递。
+6.
+候选人门户：核验查询、投递详情、时间线、面试卡、Offer 确认页、通知记录、隐私申请。完成即候选人全生命周期可查。
+7.
+后台投递管理：列表筛选/脱敏/分页、批量初筛、导出记录、详情页资料与状态流转、面试安排与改期取消、匹配度展示。完成即能推进到待录用。
+8.
+Offer 与审批：创建/编辑、提交、审批中心（通过/驳回/退回）、发送、候选人确认、取消/归档、过期任务与惰性判定。完成即跑通审批全链路。
+9.
+通知：模板管理、13 场景触发点、发送记录、失败原因、重发、门户站内通知、SMTP 状态展示。完成即每个状态变更都有可追溯通知。
+10.
+数据分析与匹配度：overview 接口与看板图表、匹配权重配置与重算。完成即看板有真实数据。
+11.
+治理与验收：用户/角色权限管理 UI、审计日志与导出记录、隐私审核与匿名化执行、系统设置；需求逐条对账（含上述平台限制说明）、联调与 E2E 验收。
+优先级
+：P0 投递→初筛→面试→Offer→审批→确认；P1 通知、看板、审计、隐私；P2 批量操作、导出、设置、二维码下载优化。
+里程碑：M1 骨架+数据（步骤 1-2）；M2 投递闭环（3-6）；M3 招聘流程（7-8）；M4 数据与通知（9-10）；M5 治理与验收（11）。
+六、测试用例矩阵（验收依据）
+•
+表单校验：姓名 1/2/50/51 字；性别未选；年龄 15/16/70/71；民族必填；政治面貌选项齐全；居住地缺省区县；学历与学历类型必填；学校/专业必填；邮箱格式；手机号 11 位与国际号；期望薪资 min>max、单位默认元/月；工作经历空/半填项；自我描述 1000 字上限；意向职位预填且可改。
+•
+文件上传：pdf/doc/docx 通过；exe/jpg 拒绝；>20MB 拒绝；MIME 与扩展名不符拒绝；同投递第二份主简历被拒并提示；校验状态与元信息落库。
+•
+权限：未登录访问 /admin 拒绝；审批人无法进入投递列表；招聘管理员看不到系统管理；审计员只读且无删除；候选人 token 越权读他人 403；无敏感权限看到脱敏值。
+•
+状态流转：提交→待初筛；初筛通过→面试方式待定并生成通知；初筛未通过→未录用；安排面试→完成后按结果推进；候选人撤回；非法跳转 400；终态不可再操作。
+•
+Offer 审批：草稿创建、提交→待审批、通过→可发送、驳回、退回修改→草稿、发送后门户可见、接受→候选人确认、放弃→候选人放弃、过期→已过期、归档。
+•
+通知：初筛/面试/Offer 场景各生成记录；变量渲染正确；失败原因记录；重发；门户可见站内记录。
+•
+审计：关键动作逐条落库，字段完整；筛选与详情正确；无删除入口；匿名化与导出均有记录。
+•
+删除/匿名化：申请提交、审核通过执行、姓名手机邮箱地址工作经历清空、简历删除、统计与审计保留、重复执行被拒。
+•
+另有清单：移动端 390px 表单与门户、20MB 上传链路、10 万条量级索引与分页、Offer 过期任务、时区与中文默认。
+七、上线前检查清单
+权限矩阵逐项实测（隐藏菜单 ≠ 无权限）→ 敏感字段脱敏与明文审计 → 13 类审计动作覆盖 → Offer 过期任务与惰性判定一致 → 上传三类校验与下载签名 → 列表分页与索引命中 → 移动端表单可用与首屏性能 → 空态/错误态/加载骨架齐全 → 通知渠道状态真实展示 → 匿名化全流程演练 → 示例数据可清理 → AGENTS.md 与实现一致。
+八、与用户需求的偏离说明
+1.
+短信验证码 → 专属链接凭证 + 手机号与邮箱双要素核验（无短信通道）。
+2.
+真实邮件发送 → SMTP 可配置；未配置时记录「渠道未配置」并提供站内通知与正文复制，不伪造发送成功。
+3.
+病毒扫描 → 仅扩展名/MIME/大小校验并落库校验状态。
+4.
+登录失败/退出审计 → 平台托管不可拦截，仅记录应用可观测的登录成功与后台访问。
+5.
+导出文件归档 → 记录元信息与哈希，CSV 由操作人浏览器下载。
+6.
+新增用户 → 平台已有账号 + 应用角色，不创建平台账号。
+7.
+备份与 HTTPS → 由平台提供，应用不做重复实现。
